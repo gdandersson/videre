@@ -125,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         actionsMenu.addItem(.separator())
         actionsMenu.addItem(menuItem(title: "Toggle Full Screen", action: #selector(toggleFullScreenAction), keyEquivalent: "f"))
         actionsMenu.addItem(menuItem(title: "Photo Info", action: #selector(showInfoWindowAction), keyEquivalent: "i"))
+        actionsMenu.addItem(menuItem(title: "Print", action: #selector(printAction), keyEquivalent: "p"))
 
         actionsMenuItem.submenu = actionsMenu
         mainMenu.addItem(actionsMenuItem)
@@ -163,6 +164,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func showInfoWindowAction() {
         showInfoWindow()
+    }
+
+    @objc private func printAction() {
+        printCurrentPhoto()
     }
 
     private func openCurrentPhoto() {
@@ -280,6 +285,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return true
         }
 
+        if event.modifierFlags.contains(.command),
+           event.charactersIgnoringModifiers?.lowercased() == "p" {
+            printCurrentPhoto()
+            return true
+        }
+
         switch event.keyCode {
         case 53:
             NSApp.terminate(nil)
@@ -373,6 +384,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func toggleFullScreen() {
         window?.toggleFullScreen(nil)
+    }
+
+    private func printCurrentPhoto() {
+        guard let image = imageView?.image else {
+            return
+        }
+
+        let printView = NSImageView(frame: NSRect(origin: .zero, size: currentImageSize))
+        printView.image = image
+        printView.imageAlignment = .alignCenter
+        printView.imageScaling = .scaleProportionallyUpOrDown
+
+        let printInfo = NSPrintInfo.shared.copy() as? NSPrintInfo ?? NSPrintInfo()
+        printInfo.horizontalPagination = .fit
+        printInfo.verticalPagination = .fit
+        printInfo.isHorizontallyCentered = true
+        printInfo.isVerticallyCentered = true
+        printInfo.orientation = currentImageSize.width > currentImageSize.height ? .landscape : .portrait
+
+        let operation = NSPrintOperation(view: printView, printInfo: printInfo)
+        operation.showsPrintPanel = true
+        operation.showsProgressPanel = true
+
+        if let window {
+            operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        } else {
+            operation.run()
+        }
     }
 
     private func applyZoomToCurrentPhoto() {

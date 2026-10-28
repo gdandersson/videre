@@ -23,3 +23,4 @@
 - Added macOS app bundle metadata and a build script for Finder file association.
 - Added an Actions menu listing photo navigation, zoom, fullscreen, and info commands.
 - Added a --list-fileformats command-line option backed by the shared imageTypes function.
+- Added printing support via Cmd+P and the Actions menu.
