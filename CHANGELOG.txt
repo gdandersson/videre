@@ -24,3 +24,6 @@
 - Added an Actions menu listing photo navigation, zoom, fullscreen, and info commands.
 - Added a --list-fileformats command-line option backed by the shared imageTypes function.
 - Added printing support via Cmd+P and the Actions menu.
+
+2026-11-09
+- Added Cmd+C and an Actions menu command to copy the current full-resolution image to the clipboard.

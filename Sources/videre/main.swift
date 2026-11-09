@@ -125,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         actionsMenu.addItem(.separator())
         actionsMenu.addItem(menuItem(title: "Toggle Full Screen", action: #selector(toggleFullScreenAction), keyEquivalent: "f"))
         actionsMenu.addItem(menuItem(title: "Photo Info", action: #selector(showInfoWindowAction), keyEquivalent: "i"))
+        actionsMenu.addItem(menuItem(title: "Copy Image", action: #selector(copyImageAction), keyEquivalent: "c"))
         actionsMenu.addItem(menuItem(title: "Print", action: #selector(printAction), keyEquivalent: "p"))
 
         actionsMenuItem.submenu = actionsMenu
@@ -168,6 +169,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func printAction() {
         printCurrentPhoto()
+    }
+
+    @objc private func copyImageAction() {
+        copyCurrentPhoto()
     }
 
     private func openCurrentPhoto() {
@@ -282,6 +287,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if event.modifierFlags.contains(.command),
            event.charactersIgnoringModifiers?.lowercased() == "q" {
             NSApp.terminate(nil)
+            return true
+        }
+
+        if event.modifierFlags.contains(.command),
+           event.charactersIgnoringModifiers?.lowercased() == "c" {
+            copyCurrentPhoto()
             return true
         }
 
@@ -412,6 +423,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             operation.run()
         }
+    }
+
+    private func copyCurrentPhoto() {
+        guard let image = imageView?.image else {
+            return
+        }
+
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.writeObjects([image])
     }
 
     private func applyZoomToCurrentPhoto() {

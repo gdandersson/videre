@@ -18,6 +18,7 @@ You can also run it from the commandline:
 
 |Key|Description|
 |---|-----------|
+|cmd + c|Copy image to clipboard|
 |i|Show/hide info window|
 |f|Enter/exit full screen mode|
 |left/right arrow|Cycle between image files (sorted by filename)|
