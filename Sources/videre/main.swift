@@ -1,6 +1,24 @@
 import AppKit
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
+
+// Keep access alive while lazy image loading, metadata reads, and navigation need it.
+final class SecurityScopedAccess {
+    let url: URL
+    private let isAccessing: Bool
+
+    init(url: URL) {
+        self.url = url
+        isAccessing = url.startAccessingSecurityScopedResource()
+    }
+
+    deinit {
+        if isAccessing {
+            url.stopAccessingSecurityScopedResource()
+        }
+    }
+}
 
 struct PhotoInfo {
     let width: Int
@@ -46,6 +64,8 @@ final class CenteringClipView: NSClipView {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var photoURLs: [URL] = []
     private var currentIndex = 0
+    private var currentAccess: SecurityScopedAccess?
+    private var selectedFolderURL: URL?
     private let initialURL: URL?
     private var window: ImageWindow?
     private var scrollView: NSScrollView?
@@ -74,6 +94,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             openPhoto(at: initialURL)
         }
         NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.photoURLs.isEmpty else { return }
+            self.openImageAction()
+        }
     }
 
     func application(_ application: NSApplication, openFiles filenames: [String]) {
@@ -83,20 +107,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         let url = URL(fileURLWithPath: filename)
-        guard FileManager.default.fileExists(atPath: url.path),
-              let image = NSImage(contentsOf: url),
-              image.isValid else {
-            application.reply(toOpenOrPrint: .failure)
-            return
-        }
-
-        openPhoto(at: url)
-        application.reply(toOpenOrPrint: .success)
+        application.reply(toOpenOrPrint: openPhoto(at: url) ? .success : .failure)
     }
 
     func windowWillClose(_ notification: Notification) {
         if notification.object as? NSWindow === window {
             NSApp.terminate(nil)
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        currentAccess = nil
+        if let keyEventMonitor {
+            NSEvent.removeMonitor(keyEventMonitor)
         }
     }
 
@@ -113,6 +136,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appMenu.addItem(quitItem)
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
+
+        let fileMenuItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "File")
+        fileMenu.addItem(menuItem(title: "Open Image…", action: #selector(openImageAction), keyEquivalent: "o"))
+        let openFolderItem = menuItem(title: "Open Folder…", action: #selector(openFolderAction), keyEquivalent: "o")
+        openFolderItem.keyEquivalentModifierMask = [.command, .shift]
+        fileMenu.addItem(openFolderItem)
+        fileMenuItem.submenu = fileMenu
+        mainMenu.addItem(fileMenuItem)
 
         let actionsMenuItem = NSMenuItem()
         let actionsMenu = NSMenu(title: "Actions")
@@ -175,9 +207,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         copyCurrentPhoto()
     }
 
-    private func openCurrentPhoto() {
-        guard let image = NSImage(contentsOf: currentURL), image.isValid else {
-            showLoadFailureAndQuit(currentURL.path)
+    @objc private func openImageAction() {
+        let panel = NSOpenPanel()
+        panel.title = "Open Image"
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url {
+            openPhoto(at: url)
+        }
+    }
+
+    @objc private func openFolderAction() {
+        let panel = NSOpenPanel()
+        panel.title = "Open Folder"
+        panel.message = "Choose a folder to browse its images with the arrow keys."
+        panel.prompt = "Open Folder"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = selectedFolderURL ?? photoURLs.first?.deletingLastPathComponent()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let access = SecurityScopedAccess(url: url)
+        do {
+            let photos = try discoverPhotos(in: url)
+            // Skip unreadable or damaged files when choosing the initial photo.
+            guard let first = photos.first(where: { NSImage(contentsOf: $0)?.isValid == true }),
+                  let image = NSImage(contentsOf: first) else {
+                showOpenError("No readable images found", detail: url.path)
+                return
+            }
+
+            currentAccess = access
+            selectedFolderURL = url
+            photoURLs = photos
+            currentIndex = photos.firstIndex(of: first) ?? 0
+            usesAutomaticZoom = true
+            openCurrentPhoto(image: image)
+        } catch {
+            showOpenError("Could not open folder", detail: error.localizedDescription)
+        }
+    }
+
+    private func showOpenError(_ message: String, detail: String) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.informativeText = detail
+        alert.runModal()
+    }
+
+    @discardableResult
+    private func openCurrentPhoto(image loadedImage: NSImage? = nil) -> Bool {
+        guard let image = loadedImage ?? NSImage(contentsOf: currentURL), image.isValid else {
+            showOpenError("Could not load image", detail: currentURL.path)
+            return false
         }
 
         let photoInfo = loadPhotoInfo(currentURL, fallbackImage: image)
@@ -213,6 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             positionInfoWindow(infoWindow)
             keepInfoWindowAbovePhotoWindow(infoWindow)
         }
+        return true
     }
 
     private func makeScrollView(imageView: NSImageView) -> NSScrollView {
@@ -284,6 +369,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func handleKeyEvent(_ event: NSEvent) -> Bool {
+        // Let Open panels and print dialogs handle typing, arrows, Escape, and copy.
+        guard NSApp.modalWindow == nil,
+              let eventWindow = event.window,
+              eventWindow === window || eventWindow === infoWindow else {
+            return false
+        }
+
         if event.modifierFlags.contains(.command),
            event.charactersIgnoringModifiers?.lowercased() == "q" {
             NSApp.terminate(nil)
@@ -347,11 +439,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         photoURLs[currentIndex]
     }
 
-    private func openPhoto(at url: URL) {
-        photoURLs = discoverPhotos(around: url)
+    @discardableResult
+    private func openPhoto(at url: URL) -> Bool {
+        let access = SecurityScopedAccess(url: url)
+        guard let image = NSImage(contentsOf: url), image.isValid else {
+            showOpenError("Could not load image", detail: url.path)
+            return false
+        }
+
+        if let folder = selectedFolderURL,
+           url.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL {
+            let photos = (try? discoverPhotos(in: folder)) ?? []
+            photoURLs = photos.contains(url) ? photos : (photos + [url]).sorted(by: photoFilenameOrder)
+        } else {
+            // A file selection grants access to that image, not its parent directory.
+            currentAccess = access
+            selectedFolderURL = nil
+            photoURLs = [url]
+        }
         currentIndex = photoURLs.firstIndex(of: url) ?? 0
         usesAutomaticZoom = true
-        openCurrentPhoto()
+        return openCurrentPhoto(image: image)
     }
 
     private func showNextPhoto() {
@@ -359,8 +467,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
+        let previousIndex = currentIndex
         currentIndex = (currentIndex + 1) % photoURLs.count
-        openCurrentPhoto()
+        if !openCurrentPhoto() { currentIndex = previousIndex }
     }
 
     private func showPreviousPhoto() {
@@ -368,8 +477,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
+        let previousIndex = currentIndex
         currentIndex = (currentIndex - 1 + photoURLs.count) % photoURLs.count
-        openCurrentPhoto()
+        if !openCurrentPhoto() { currentIndex = previousIndex }
     }
 
     private func zoomIn() {
@@ -651,24 +761,20 @@ func clamp(_ value: CGFloat, min: CGFloat, max: CGFloat) -> CGFloat {
     Swift.max(min, Swift.min(value, max))
 }
 
-func discoverPhotos(around initialURL: URL) -> [URL] {
-    let directoryURL = initialURL.deletingLastPathComponent()
-    let contents = (try? FileManager.default.contentsOfDirectory(
+func discoverPhotos(in directoryURL: URL) throws -> [URL] {
+    let contents = try FileManager.default.contentsOfDirectory(
         at: directoryURL,
-        includingPropertiesForKeys: nil,
+        includingPropertiesForKeys: [.isRegularFileKey],
         options: [.skipsHiddenFiles]
-    )) ?? []
+    )
 
-    let photos = contents
-        .filter { $0.hasDirectoryPath == false && isSupportedImageURL($0) }
-        .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    return contents
+        .filter { isSupportedImageURL($0) && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+        .sorted(by: photoFilenameOrder)
+}
 
-    if photos.contains(initialURL) {
-        return photos
-    }
-
-    return (photos + [initialURL])
-        .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+func photoFilenameOrder(_ lhs: URL, _ rhs: URL) -> Bool {
+    lhs.lastPathComponent.localizedStandardCompare(rhs.lastPathComponent) == .orderedAscending
 }
 
 func isSupportedImageURL(_ url: URL) -> Bool {
@@ -742,15 +848,6 @@ func flattenDictionary(_ dictionary: [String: Any], prefix: String = "") -> [(ke
 
         return [(fullKey, String(describing: dictionary[key] ?? ""))]
     }
-}
-
-func showLoadFailureAndQuit(_ path: String) -> Never {
-    let alert = NSAlert()
-    alert.messageText = "Could not load image"
-    alert.informativeText = path
-    alert.runModal()
-    NSApp.terminate(nil)
-    exit(65)
 }
 
 func printUsageError() -> Never {

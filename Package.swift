@@ -10,6 +10,10 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "videre"
+        ),
+        .testTarget(
+            name: "videreTests",
+            dependencies: ["videre"]
         )
     ]
 )

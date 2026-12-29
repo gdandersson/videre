@@ -27,3 +27,16 @@
 
 2026-11-09
 - Added Cmd+C and an Actions menu command to copy the current full-resolution image to the clipboard.
+
+2026-12-17
+- Added File menu commands for Open Image (Cmd+O) and Open Folder (Cmd+Shift+O), plus an image picker on launch without a document.
+- Limited image navigation to explicitly selected folders and managed security-scoped access for the current selection.
+- Kept the current photo open after canceled dialogs, unreadable/empty folders, and image loading failures.
+- Restricted viewer keyboard handling to photo/info windows so file and print dialogs retain normal keyboard behavior.
+- Added App Sandbox entitlements for read-only user-selected files and printing, plus photography category and image content-type bundle metadata.
+- Added universal sandboxed app builds with SDK metadata and a Mac App Store distribution signing/installer packaging script with profile and certificate checks.
+- Documented signing credentials, sandbox testing, and remaining App Store Connect submission steps; added folder discovery tests.
+
+2026-12-29
+- Signed and notarized Videre 0.2.0 (build 2) for Apple silicon and Intel Macs. Verified the stapled ticket and Gatekeeper acceptance after extracting the release ZIP.
+- Linked the latest GitHub release and updated the Terminal example to open images through macOS.
